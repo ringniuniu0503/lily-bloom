@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>Lily Bloom</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    background: #000;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-height: 100vh;
+    font-family: sans-serif;
+    color: #fff;
+    overflow: hidden;
+  }
+
+  #flower-container {
+    position: relative;
+    width: 460px;
+    height: 460px;
+  }
+
+  .frame {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    display: none;
+    pointer-events: none;
+  }
+
+  .frame.active { display: block; }
+
+  #status {
+    margin-top: 1.2rem;
+    font-size: 13px;
+    color: #777;
+    letter-spacing: 0.08em;
+    height: 18px;
+  }
+
+  #hint {
+    margin-top: 0.4rem;
+    font-size: 11px;
+    color: #444;
+    letter-spacing: 0.05em;
+  }
+
+  #openness-bar-wrap {
+    margin-top: 1rem;
+    width: 180px;
+    height: 2px;
+    background: #1a1a1a;
+    border-radius: 1px;
+    overflow: hidden;
+  }
+
+  #openness-bar {
+    height: 100%;
+    width: 0%;
+    background: #e8967a;
+    border-radius: 1px;
+  }
+
+  #frame-counter {
+    margin-top: 0.5rem;
+    font-size: 10px;
+    color: #333;
+    letter-spacing: 0.04em;
+  }
+
+  #start-btn {
+    margin-top: 1.5rem;
+    padding: 9px 26px;
+    background: transparent;
+    border: 0.5px solid #333;
+    color: #888;
+    border-radius: 20px;
+    font-size: 12px;
+    letter-spacing: 0.06em;
+    cursor: pointer;
+    transition: border-color 0.2s, color 0.2s;
+  }
+
+  #start-btn:hover { border-color: #e8967a; color: #e8967a; }
+  #start-btn:disabled { opacity: 0.25; cursor: default; }
+
+  #cam-wrap {
+    position: fixed;
+    bottom: 20px;
+    right: 20px;
+    width: 200px;
+    height: 150px;
+    border-radius: 10px;
+    overflow: hidden;
+    border: 0.5px solid #222;
+    display: none;
+    background: #000;
+  }
+
+  #webcam {
+    position: absolute;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    transform: scaleX(-1);
+  }
+
+  #skeleton-canvas {
+    position: absolute;
+    top: 0; left: 0;
+    width: 100%;
+    height: 100%;
+    transform: scaleX(-1);
+  }
+</style>
+</head>
+<body>
+
+<div id="flower-container">
+  <img class="frame active" src="ver3_00.png" />
+  <img class="frame" src="ver3_01.png" />
+  <img class="frame" src="ver3_02.png" />
+  <img class="frame" src="ver3_03.png" />
+  <img class="frame" src="ver3_04.png" />
+  <img class="frame" src="ver3_05.png" />
+  <img class="frame" src="ver3_06.png" />
+  <img class="frame" src="ver3_07.png" />
+  <img class="frame" src="ver3_08.png" />
+  <img class="frame" src="ver3_09.png" />
+  <img class="frame" src="ver3_10.png" />
+  <img class="frame" src="ver3_11.png" />
+  <img class="frame" src="ver3_12.png" />
+</div>
+
+<div id="status">click start to enable camera</div>
+<div id="hint">open hand → bloom &nbsp;·&nbsp; close fist → fold</div>
+<div id="openness-bar-wrap"><div id="openness-bar"></div></div>
+<div id="frame-counter">frame 1 / 13</div>
+<button id="start-btn" onclick="startCamera()">start camera</button>
+
+<div id="cam-wrap">
+  <video id="webcam" autoplay playsinline muted></video>
+  <canvas id="skeleton-canvas"></canvas>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+
+<script>
+  const TOTAL = 13;
+  const frames = Array.from(document.querySelectorAll('.frame'));
+  const statusEl = document.getElementById('status');
+  const bar = document.getElementById('openness-bar');
+  const camWrap = document.getElementById('cam-wrap');
+  const videoEl = document.getElementById('webcam');
+  const startBtn = document.getElementById('start-btn');
+  const counter = document.getElementById('frame-counter');
+  const canvas = document.getElementById('skeleton-canvas');
+  const ctx = canvas.getContext('2d');
+
+  let currentFrame = 0;
+  let targetFrame = 0;
+  let smoothed = 0;
+
+  const CONNECTIONS = [
+    [0,1],[1,2],[2,3],[3,4],
+    [0,5],[5,6],[6,7],[7,8],
+    [0,9],[9,10],[10,11],[11,12],
+    [0,13],[13,14],[14,15],[15,16],
+    [0,17],[17,18],[18,19],[19,20],
+    [5,9],[9,13],[13,17]
+  ];
+
+  function showFrame(i) {
+    if (i === currentFrame) return;
+    frames[currentFrame].classList.remove('active');
+    currentFrame = i;
+    frames[currentFrame].classList.add('active');
+    counter.textContent = 'frame ' + (currentFrame + 1) + ' / ' + TOTAL;
+  }
+
+  let lastStep = 0;
+  function animLoop(ts) {
+    if (currentFrame !== targetFrame && ts - lastStep > 55) {
+      showFrame(currentFrame + (targetFrame > currentFrame ? 1 : -1));
+      lastStep = ts;
+    }
+    requestAnimationFrame(animLoop);
+  }
+  requestAnimationFrame(animLoop);
+
+  function dist(a, b) {
+    return Math.sqrt((a.x - b.x) ** 2 + (a.y - b.y) ** 2);
+  }
+
+  function drawSkeleton(landmarks) {
+    const w = canvas.width;
+    const h = canvas.height;
+    ctx.clearRect(0, 0, w, h);
+
+    ctx.strokeStyle = 'rgba(255, 180, 120, 0.85)';
+    ctx.lineWidth = 1.5;
+    for (const [a, b] of CONNECTIONS) {
+      const pa = landmarks[a];
+      const pb = landmarks[b];
+      ctx.beginPath();
+      ctx.moveTo(pa.x * w, pa.y * h);
+      ctx.lineTo(pb.x * w, pb.y * h);
+      ctx.stroke();
+    }
+
+    for (let i = 0; i < landmarks.length; i++) {
+      const lm = landmarks[i];
+      const isTip = [4, 8, 12, 16, 20].includes(i);
+      ctx.beginPath();
+      ctx.arc(lm.x * w, lm.y * h, isTip ? 4 : 2.5, 0, Math.PI * 2);
+      ctx.fillStyle = isTip ? '#ff9966' : 'rgba(255,255,255,0.9)';
+      ctx.fill();
+    }
+  }
+
+  function onResults(results) {
+    canvas.width = camWrap.offsetWidth;
+    canvas.height = camWrap.offsetHeight;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    if (!results.multiHandLandmarks || !results.multiHandLandmarks.length) {
+      statusEl.textContent = 'no hand detected';
+      return;
+    }
+
+    const lm = results.multiHandLandmarks[0];
+    drawSkeleton(lm);
+
+    const wrist = lm[0];
+    const tips = [lm[8], lm[12], lm[16], lm[20]];
+    const knuckles = [lm[5], lm[9], lm[13], lm[17]];
+
+    const tipDist = tips.reduce((s, t) => s + dist(t, wrist), 0) / 4;
+    const knuckleDist = knuckles.reduce((s, k) => s + dist(k, wrist), 0) / 4;
+    const ratio = tipDist / (knuckleDist + 0.001);
+
+    smoothed = smoothed + (ratio - smoothed) * 0.1;
+
+    const minR = 1.1, maxR = 1.85;
+    const openness = Math.max(0, Math.min(1, (smoothed - minR) / (maxR - minR)));
+
+    bar.style.width = (openness * 100) + '%';
+    targetFrame = Math.round(openness * (TOTAL - 1));
+
+    if (openness < 0.15) statusEl.textContent = 'bud';
+    else if (openness < 0.4) statusEl.textContent = 'opening...';
+    else if (openness < 0.75) statusEl.textContent = 'blooming...';
+    else statusEl.textContent = 'full bloom ✦';
+  }
+
+  async function startCamera() {
+    startBtn.disabled = true;
+    startBtn.textContent = 'starting...';
+    statusEl.textContent = 'requesting camera...';
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ video: true });
+      videoEl.srcObject = stream;
+      camWrap.style.display = 'block';
+
+      const hands = new Hands({
+        locateFile: f => 'https://cdn.jsdelivr.net/npm/@mediapipe/hands/' + f
+      });
+      hands.setOptions({
+        maxNumHands: 1,
+        modelComplexity: 1,
+        minDetectionConfidence: 0.75,
+        minTrackingConfidence: 0.6
+      });
+      hands.onResults(onResults);
+
+      const camera = new Camera(videoEl, {
+        onFrame: async () => { await hands.send({ image: videoEl }); },
+        width: 320, height: 240
+      });
+      camera.start();
+      startBtn.textContent = 'camera on';
+      statusEl.textContent = 'show your hand!';
+    } catch(err) {
+      statusEl.textContent = 'camera error: ' + err.message;
+      startBtn.disabled = false;
+      startBtn.textContent = 'try again';
+    }
+  }
+</script>
+</body>
+</html>
